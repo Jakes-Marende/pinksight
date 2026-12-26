@@ -2,8 +2,6 @@
 
 A student prototype that gives a second opinion on suspicious spots in mammograms: more like benign, or more like malignant?
 
-By Kerama Sylvia and Harlet Ongaya, School of Informatics and Innovative Systems, JOOUST.
-
 **PinkSight is not a medical device. The final decision always rests with a radiologist.**
 
 ## What is in this folder
