@@ -86,7 +86,9 @@ def draw_box(gray, box, display_width):
     rgb = cv2.cvtColor(small, cv2.COLOR_GRAY2RGB)
     if box is not None:
         left, top, right, bottom = [round(v * scale) for v in box]
-        cv2.rectangle(rgb, (left, top), (right, bottom), (95, 198, 214), 3)
+        # Draw just outside the chosen area, so the outline never covers a tiny spot.
+        gap = max(3, (18 - (right - left)) // 2)
+        cv2.rectangle(rgb, (left - gap, top - gap), (right + gap, bottom + gap), (95, 198, 214), 2)
     return rgb
 
 
