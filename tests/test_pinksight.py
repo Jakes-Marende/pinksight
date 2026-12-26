@@ -1,6 +1,8 @@
 """Automatic checks. Run them with:  python -m pytest"""
 import io
+import json
 import sys
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -9,10 +11,12 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import image_tools as pictures
-from model_tools import PinkSightModel, find_model_file
-from report import make_report
+from model_tools import HERE, Engine, PinkSightModel, find_model_file, score_words
+from report import make_report, make_scan_report
+import scan_tools as scan
 
 rng = np.random.default_rng(0)
+needs_scanner = pytest.mark.skipif(scan.find_scanner_file(HERE) is None, reason="no trained scanner yet")
 needs_model = pytest.mark.skipif(find_model_file() is None, reason="no trained model yet")
 
 
@@ -79,14 +83,53 @@ def test_box_stays_inside_picture(x, y):
     assert right - left == bottom - top == 300
 
 
+def test_outline_never_covers_a_tiny_spot():
+    picture = np.full((1500, 3000), 90, np.uint8)
+    box = pictures.box_around(1500, 700, 40, 3000, 1500)
+    shown = pictures.draw_box(picture, box, 330)
+    left, top, right, bottom = [round(v * 330 / 3000) for v in box]
+    assert (shown[top:bottom + 1, left:right + 1] == 90).all()      # the spot itself is untouched
+    assert (shown != 90).any()                                      # but an outline is there
+
+
 # FR4, FR5, FR6 and NFR1: need the trained model
 @needs_model
 def test_classifies_within_ten_seconds():
     result = PinkSightModel(find_model_file()).check(spot())
-    assert 0 <= result.score <= 1 and result.heatmap.shape == (7, 7)
+    assert 0 <= result.score <= 1 and result.heatmap.ndim == 2 and result.heatmap.max() <= 1
     assert result.label in ("Likely malignant", "Likely benign")
     assert result.flagged == (result.score >= result.threshold)
     assert result.seconds < 10
+
+
+def test_score_wording_never_contradicts_the_verdict():
+    assert score_words(0.82, 0.182) == ("82", "18")
+    assert score_words(0.1793, 0.1822) == ("17.9", "18.2")
+    for score in np.linspace(0.17, 0.195, 500):
+        shown, line = score_words(score, 0.1822)
+        assert (float(shown) >= float(line)) == (score >= 0.1822)
+
+
+@needs_model
+def test_accepts_its_own_test_pictures_and_refuses_a_drawing():
+    model = PinkSightModel(find_model_file())
+    if model.door is None:
+        pytest.skip("version 1 model has no doorkeeper")
+    drawing = np.full((400, 400), 240, np.uint8)
+    for line in range(20, 400, 40):
+        drawing[line:line + 4], drawing[:, line:line + 4] = 20, 20
+    assert not model.is_mammogram(drawing)
+    for sample in model.samples:
+        if sample["kind"] == "closeup":
+            assert model.is_mammogram(pictures.read_upload(sample["data"]))
+
+
+def test_newest_model_version_wins(tmp_path):
+    for name, version in [("pinksight_model_v2.zip", 2), ("pinksight_model.zip", 1)]:
+        with zipfile.ZipFile(tmp_path / name, "w") as bundle:
+            bundle.writestr("details.json", json.dumps({"version": version}))
+    assert find_model_file(tmp_path).name == "pinksight_model_v2.zip"
+    assert find_model_file(tmp_path / "nowhere") is None
 
 
 @needs_model
@@ -95,3 +138,69 @@ def test_report_is_a_pdf():
     result = model.check(area)
     pdf = make_report(result, area, pictures.overlay_heatmap(area, result.heatmap), model.details)
     assert pdf.startswith(b"%PDF") and len(pdf) > 5000
+
+
+# Version 3: scanning whole mammograms
+def whole_breast(height=2400, width=1800):
+    """A made-up mammogram: a half-oval breast, a film label and a white strip on one side."""
+    y, x = np.mgrid[:height, :width]
+    breast = (x / (0.7 * width)) ** 2 + ((y - height / 2) / (0.42 * height)) ** 2 < 1
+    picture = np.where(breast, 120 + rng.normal(0, 12, (height, width)), 4)
+    picture[60:200, width - 420:width - 120] = 250
+    picture[:, width - 40:] = 255
+    return np.clip(picture, 0, 255).astype(np.uint8), breast
+
+
+def test_finds_the_breast_and_ignores_the_label_and_white_edge():
+    gray, breast = whole_breast()
+    ready = scan.prepare_whole(gray)
+    assert ready.picture.shape == (scan.HEIGHT, scan.WIDTH)
+    share = breast.sum() * ready.scale ** 2 / scan.CELL ** 2
+    assert abs(ready.cells.sum() - share) < 0.12 * share
+
+
+def test_positions_survive_the_round_trip():
+    ready = scan.prepare_whole(whole_breast()[0])
+    x, y = ready.to_original(*ready.to_prepared(321, 1234))
+    assert abs(x - 321) < 1e-6 and abs(y - 1234) < 1e-6
+
+
+def test_one_lesion_gives_one_spot_in_the_right_place():
+    rows, columns = scan.HEIGHT // scan.CELL, scan.WIDTH // scan.CELL
+    r, c = np.mgrid[:rows, :columns]
+    glow = 0.95 * np.exp(-((r - 12) ** 2 + (c - 10) ** 2) / 14)        # one lesion lights up many cells
+    answers = np.dstack([1 - glow, 0.3 * glow, 0.7 * glow])
+    spots = scan.find_spots(answers, np.ones((rows, columns), bool), 0.3)
+    assert len(spots) == 1
+    x, y, suspicion, lean = spots[0]
+    assert abs(x - 10.5 * scan.CELL) < scan.CELL and abs(y - 12.5 * scan.CELL) < scan.CELL
+    assert suspicion > 0.9 and abs(lean - 0.7) < 0.01
+
+
+def test_two_lesions_far_apart_give_two_spots():
+    answers = np.zeros((36, 28, 3)); answers[..., 0] = 1
+    for row, column in [(8, 8), (26, 18)]:
+        answers[row, column] = 0.1, 0.8, 0.1
+    assert len(scan.find_spots(answers, np.ones((36, 28), bool), 0.5)) == 2
+
+
+def test_nothing_outside_the_breast_is_marked():
+    answers = np.zeros((36, 28, 3)); answers[..., 2] = 1
+    assert scan.find_spots(answers, np.zeros((36, 28), bool), 0.5) == []
+
+
+@needs_model
+@needs_scanner
+def test_scans_its_own_pictures_and_refuses_a_drawing():
+    judge = PinkSightModel(find_model_file())
+    scanner = scan.Scanner(scan.find_scanner_file(HERE), judge, Engine)
+    drawing = np.full((1300, 1100), 240, np.uint8)
+    for line in range(20, 1100, 60):
+        drawing[line:line + 8], drawing[:, line:line + 8] = 20, 20
+    assert scanner.scan(drawing) is None
+    results = [scanner.scan(pictures.read_upload(s["data"])) for s in scanner.samples]
+    assert sum(r is not None for r in results) >= 0.9 * len(results)
+    result = next(r for r in results if r is not None)
+    assert result.seconds < 10 and len(result.spots) <= scan.MAX_SPOTS
+    page = make_scan_report(result, np.zeros((600, 400, 3), np.uint8), "detail", scanner.details)
+    assert page.startswith(b"%PDF")
