@@ -1,14 +1,35 @@
 [theme]
 base = "dark"
-primaryColor = "#5FC6D6"
-backgroundColor = "#12171B"
-secondaryBackgroundColor = "#1C2329"
-textColor = "#E8EDF0"
-borderColor = "#33404A"
-baseRadius = "small"
+primaryColor = "#F6B8CB"
+backgroundColor = "#221920"
+secondaryBackgroundColor = "#33272F"
+textColor = "#F7EEF2"
+linkColor = "#F6B8CB"
+borderColor = "#57444F"
+baseRadius = "4px"
+baseFontSize = 17
+font = "Atkinson, sans-serif"
+headingFont = "Atkinson, sans-serif"
+
+# The font is stored with the app, so PinkSight also works without the internet.
+[[theme.fontFaces]]
+family = "Atkinson"
+url = "app/static/AtkinsonHyperlegibleNext-Regular.ttf"
+weight = 400
+
+[[theme.fontFaces]]
+family = "Atkinson"
+url = "app/static/AtkinsonHyperlegibleNext-Bold.ttf"
+weight = 700
+
+[[theme.fontFaces]]
+family = "Atkinson"
+url = "app/static/AtkinsonHyperlegibleNext-ExtraBold.ttf"
+weight = 800
 
 [server]
 maxUploadSize = 50
+enableStaticServing = true
 
 [browser]
 gatherUsageStats = false
