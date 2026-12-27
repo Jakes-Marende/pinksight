@@ -17,6 +17,18 @@ NOTICE = ("PinkSight is a student prototype trained on public research images. I
           "qualified radiologist.")
 
 
+def track_record(flagged, details, bold=("<b>", "</b>")):
+    """How often this same answer was right in testing, in plain words."""
+    r, (on, off) = details["test_results"], bold
+    if flagged:
+        right = r["true_positives"] / max(r["true_positives"] + r["false_positives"], 1)
+        return (f"In testing, {on}{right:.0%}{off} of the spots it called malignant really were. "
+                f"The other {1 - right:.0%} were false alarms.")
+    right = r["true_negatives"] / max(r["true_negatives"] + r["false_negatives"], 1)
+    return (f"In testing, {on}{right:.0%}{off} of the spots it called benign really were. "
+            f"The other {1 - right:.0%} were cancers it missed.")
+
+
 class Page(FPDF):
     """One A4 page with the pink band on top."""
 
@@ -43,7 +55,7 @@ class Page(FPDF):
         self.set_text_color(*colour)
         self.multi_cell(0, height, words, new_x="LMARGIN", new_y="NEXT", align="L")
 
-    def notice(self):
+    def notice(self, opinion, notes):
         self.ln(4)
         self.set_draw_color(*PINK)
         self.set_line_width(0.8)
@@ -51,7 +63,12 @@ class Page(FPDF):
         self.ln(4)
         self.text_block(NOTICE, 11, "B")
         self.ln(3)
-        self.text_block("Notes from the radiologist:", 11, "", GREY)
+        if opinion:
+            self.text_block(f"The reader's opinion: {opinion}", 11, "B")
+        notes = "".join(c if c == "\n" or ord(c) in self.fonts["atkinson"].cmap else "?" for c in notes.strip())
+        self.text_block("Notes from the reader:", 11, "", GREY)
+        if notes:
+            self.text_block(notes, 11)
 
 
 def picture_file(pixels, size=None):
@@ -61,13 +78,15 @@ def picture_file(pixels, size=None):
     return buffer
 
 
-def make_report(result, area_picture, heat_picture, details, now=None):
+def make_report(result, area_picture, heat_picture, details, now=None, opinion=None, notes=""):
     """One page about one checked spot."""
     pdf = Page("Report on one marked spot", details, now or datetime.now())
     colour = AMBER if result.flagged else BLUE
     score, line = score_words(result.score, result.threshold)
-    pdf.text_block(result.label, 24, "B", colour, 11)
+    pdf.text_block(result.label + (", but borderline" if result.borderline else ""), 24, "B", colour, 11)
     pdf.text_block(f"Malignancy score: {score} out of 100. PinkSight flags anything from {line}.", 12)
+    if result.borderline:
+        pdf.text_block(result.doubt, 12)
     pdf.ln(3)
 
     top = pdf.get_y()                                  # the same score line as on the screen
@@ -92,14 +111,14 @@ def make_report(result, area_picture, heat_picture, details, now=None):
 
     results = details["test_results"]
     pdf.text_block("How reliable is it?", 14, "B", height=8)
-    pdf.text_block(f"On {results['images']} test pictures it had never seen, PinkSight caught "
-                   f"{results['recall'] * 100:.0f}% of the malignant spots. When it said malignant, it was right "
-                   f"{results['precision'] * 100:.0f}% of the time.")
-    pdf.notice()
+    pdf.text_block(track_record(result.flagged, details, ("", ""))
+                   + f" It was tested on {results['images']} pictures it had never seen, and it caught "
+                   f"{results['recall'] * 100:.0f}% of the malignant spots.")
+    pdf.notice(opinion, notes)
     return bytes(pdf.output())
 
 
-def make_scan_report(result, marked_picture, detail, details, now=None):
+def make_scan_report(result, marked_picture, detail, details, now=None, opinion=None, notes=""):
     """One page about a whole-mammogram scan."""
     pdf = Page("Report on a whole mammogram", details, now or datetime.now())
     pdf.text_block(result.headline, 22, "B", AMBER if any(s.flagged for s in result.spots) else BLUE, 10)
@@ -119,5 +138,5 @@ def make_scan_report(result, marked_picture, detail, details, now=None):
     pdf.text_block("How reliable is it?", 14, "B", height=8)
     pdf.text_block(f"On {exam['mammograms']} UK mammograms it had never seen, PinkSight found {share(exam['malignant_found'])} of the "
                    f"malignant lesions and left {share(exam['healthy_clear'])} of the healthy mammograms clear.")
-    pdf.notice()
+    pdf.notice(opinion, notes)
     return bytes(pdf.output())

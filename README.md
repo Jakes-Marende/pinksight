@@ -16,6 +16,8 @@ A student prototype that gives a second opinion on suspicious spots in mammogram
 | `model_tools.py` | Loads the trained AI, refuses pictures that are not mammograms, and gets the answer. |
 | `scan_tools.py` | Looks for suspicious spots across a whole mammogram. |
 | `report.py` | Makes the PDF summaries. |
+| `static/` | The app's look: colours and layout (`look.css`), font, icon and drawing. |
+| `START_PINKSIGHT.bat` | Starts the app on a Windows computer with a double-click. |
 | `requirements.txt` | The list of free tools the app needs. |
 | `tests/` | Automatic checks that everything still works. |
 | `pinksight_model_v2.zip` | The trained AI. **You add this in Part 1.** If an older `pinksight_model.zip` is also here, the app uses the newer version. |
@@ -36,19 +38,18 @@ A student prototype that gives a second opinion on suspicious spots in mammogram
 3. On https://share.streamlit.io, sign in with GitHub. Click **Create app**, then **Yup, I have an app**. Choose the `pinksight` repository, branch `main`, main file `app.py`.
 4. You get a link that works on any phone or laptop.
 
-## Part 3. Run it on a laptop without internet
+## Part 3. Run it on a Windows computer without internet
 
-You need internet once, for the setup.
+1. Copy this whole folder to a computer that has internet and double-click `START_PINKSIGHT.bat`. The first start fetches everything it needs into the folder `windows_tools`. It takes a few minutes and installs nothing on the computer itself.
+2. The app opens in the browser. Keep the black window open while you use it.
+3. From then on it works offline. To use it on a hospital computer without internet, copy the whole folder, including `windows_tools`, to that computer with a USB stick and double-click the same file.
 
-1. Install Python from https://www.python.org/downloads. On Windows, tick **Add python.exe to PATH**.
-2. Open a terminal in this folder and run:
+On a Mac or Linux computer, install Python 3.12 or newer, open a terminal in this folder and run:
 
 ```
 python -m pip install -r requirements.txt
 python -m streamlit run app.py
 ```
-
-The app opens in your browser. From then on, only the second line is needed, and it works offline.
 
 ## Running the automatic checks
 

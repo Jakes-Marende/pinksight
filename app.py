@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import io
+import time
 
 import cv2
 import numpy as np
@@ -11,7 +12,7 @@ from streamlit_image_coordinates import streamlit_image_coordinates
 
 import image_tools as pictures
 from model_tools import HERE, Engine, PinkSightModel, find_model_file, score_words
-from report import NOTICE, make_report, make_scan_report
+from report import NOTICE, make_report, make_scan_report, track_record
 from scan_tools import Scanner, find_scanner_file
 
 FILM_WIDTH = 900           # pixels in the big mammogram picture. The page shrinks it to fit the screen.
@@ -19,69 +20,8 @@ AMBER, BLUE, WHITE = "#F2A73B", "#6FD0DA", (247, 238, 242)      # amber: likely 
 
 st.set_page_config(page_title="PinkSight", page_icon=str(HERE / "static" / "icon.png"), layout="wide")
 hero_art = base64.b64encode((HERE / "static" / "hero.svg").read_bytes()).decode()
-st.html("""
-<style>
-  .stMainBlockContainer {max-width: 1160px; padding: 0 1.5rem 4rem;}
-  .stMain {overflow-x: hidden;}
-  .stAppHeader {background: transparent;}
-  .stMainMenu, .stAppHeader [data-testid="stToolbarActions"] {background: #221920; border-radius: 4px;}
-  .stMain [data-testid^="stBaseButton-primary"], .stMain [data-testid^="stBaseButton-primary"] p {color: #3A0F22; font-weight: 700;}
-
-  /* the pink band */
-  .ps-hero {position: relative; color: #3A0F22; padding: 4.6rem 0 3rem; margin-bottom: .6rem;}
-  .ps-hero::before {content: ""; position: absolute; inset: 0 -100vw; background: #F6B8CB;}      /* as wide as the screen */
-  .ps-hero::after {content: ""; position: absolute; inset: 0 min(-14rem, 50% - 50vw) 0 auto; width: 48rem;
-            background: url(data:image/svg+xml;base64,HERO_ART) right center / cover no-repeat;}
-  .ps-hero > * {position: relative; z-index: 1;}
-  .ps-name {font-size: clamp(3.2rem, 9vw, 5.6rem); font-weight: 800; letter-spacing: -.045em; line-height: .95;}
-  .ps-sub {font-size: clamp(1.15rem, 2.4vw, 1.45rem); line-height: 1.35; margin-top: 1rem; max-width: 24ch;}
-  .ps-rule {font-size: 1rem; line-height: 1.45; margin-top: 1.3rem; max-width: 34ch;}
-  .ps-hero.ps-small {padding: 3.2rem 0 1.1rem;}
-  .ps-small .ps-name {font-size: 2.4rem;}
-  .ps-small .ps-sub {display: none;}
-  .ps-small .ps-rule {margin-top: .4rem; max-width: 30ch; font-size: .95rem;}
-
-  /* the light box that holds a mammogram */
-  .st-key-film, [class*="st-key-thumb"] img {background: #000;}
-  .st-key-film {padding: .75rem; border-radius: 4px;}
-  .st-key-film iframe {display: block;}
-
-  .ps-steps {display: flex; flex-wrap: wrap; gap: .4rem 2.2rem; margin: .4rem 0 .6rem !important; padding: 0 !important; list-style: none; counter-reset: step;}
-  .ps-steps li {counter-increment: step; display: flex; align-items: center; gap: .6rem; margin: 0 !important; padding: 0 !important;}
-  .ps-steps li::before {content: counter(step); flex: none; width: 1.75rem; height: 1.75rem; border-radius: 50%; border: 2px solid #F6B8CB;
-            color: #F6B8CB; font-weight: 700; display: grid; place-items: center; font-size: .95rem;}
-
-  .ps-verdict {font-size: 2.5rem; font-weight: 800; letter-spacing: -.025em; line-height: 1.1;}
-  .ps-score {margin-top: .5rem; font-size: 1.15rem;}
-  .ps-track {position: relative; height: 16px; background: #4B3A44; margin: 1.2rem 0 0;}
-  .ps-fill {position: absolute; inset: 0 auto 0 0;}
-  .ps-line {position: absolute; top: -7px; bottom: -7px; width: 3px; margin-left: -1px; background: #F7EEF2;}
-  .ps-ends {position: relative; height: 1.7rem; margin-top: .55rem; font-size: .92rem; color: #C9B8C1;}
-  .ps-ends span {position: absolute; white-space: nowrap;}
-  .ps-note {color: #C9B8C1; font-size: 1rem; line-height: 1.5;}
-
-  .ps-truth {background: #33272F; border-radius: 4px; padding: .8rem 1rem; line-height: 1.5;}
-  .st-key-gallery {display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.1rem 1rem;}
-  .st-key-example {display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.2rem;}
-  .st-key-looks {display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; max-width: 480px;}
-
-  .ps-hundred {display: grid; grid-template-columns: repeat(20, 1fr); gap: 5px; max-width: 500px; margin: .9rem 0 .7rem;}
-  .ps-hundred i {aspect-ratio: 1; border-radius: 50%; border: 2px solid var(--dot);}
-  .ps-hundred i.on {background: var(--dot);}
-  .ps-big {font-size: 1.45rem; font-weight: 700; line-height: 1.3; letter-spacing: -.01em;}
-
-  @media (max-width: 640px) {
-    .stMainBlockContainer {padding: 0 1rem 3rem;}
-    .ps-hero {padding: 4rem 0 2rem;}
-    .ps-hero::after {inset: 0 -21rem 0 auto; width: 34rem; opacity: .6;}
-    .ps-rule, .ps-small .ps-rule {max-width: 25ch;}
-    .ps-small::after {right: -23rem;}
-    .st-key-gallery, .st-key-example {grid-template-columns: repeat(2, 1fr);}
-    .stHorizontalBlock {gap: 1.4rem;}
-    .ps-hundred {grid-template-columns: repeat(10, 1fr); max-width: 290px;}
-  }
-</style>
-""".replace("HERO_ART", hero_art))
+look = (HERE / "static" / "look.css").read_text().replace("HERO_ART", hero_art)
+st.html(f"<style>{look}</style>")
 
 
 @st.cache_resource(show_spinner="Loading the AI...")
@@ -129,12 +69,18 @@ def thumbnail(data, whole):
     return np.asarray(card)
 
 
-def use_picture(data, sample=None, name="Your picture"):
+def use_picture(data, sample=None, name="Your picture", example=None):
     st.session_state.picture = {"data": data, "sample": sample, "name": name}
+    # A test picture goes into the web address, so a refresh keeps it. An uploaded picture never does.
+    if example:
+        st.query_params["example"] = example
+    else:
+        st.query_params.pop("example", None)
 
 
 def drop_picture():
     st.session_state.pop("picture", None)
+    st.query_params.pop("example", None)
     st.session_state.upload_number = st.session_state.get("upload_number", 0) + 1       # empties the upload box
 
 
@@ -144,16 +90,26 @@ def take_upload():
         use_picture(upload.getvalue(), name=upload.name)
 
 
+def address_name(name):
+    return name.lower().replace(" ", "-")
+
+
+def show_steps(now, scanner):
+    """The three steps, with the current one filled in."""
+    names = ["Choose", "Scan" if scanner else "Mark", "Read"]
+    st.html('<ol class="ps-steps">' + "".join(
+        f'<li{" class=now aria-current=step" if k == now else ""}>{name}</li>' for k, name in enumerate(names, 1)) + "</ol>")
+
+
 def choose_picture(model, scanner):
-    second = "PinkSight scans the breast" if scanner else "Tap the spot you want checked"
-    st.html(f'<ol class="ps-steps"><li>Choose a mammogram</li><li>{second}</li><li>Read the second opinion</li></ol>')
+    show_steps(1, scanner)
     mine, tests = st.columns([5, 7], gap="large")
     with mine:
         st.subheader("Your own picture", anchor=False)
         st.file_uploader("A mammogram as a JPG or PNG", type=["jpg", "jpeg", "png"], on_change=take_upload,
                          key=f"upload-{st.session_state.get('upload_number', 0)}")
         st.html('<div class="ps-note">Use pictures without names or patient numbers on them. '
-                'Nothing you upload is saved.</div>')
+                'Nothing you upload is saved, so refreshing the page starts you again.</div>')
     with tests:
         st.subheader("Or try a test picture", anchor=False)
         choices = test_pictures(model, scanner)
@@ -162,8 +118,9 @@ def choose_picture(model, scanner):
         with st.container(key="gallery"):
             for number, (name, sample) in enumerate(choices.items()):
                 with st.container(key=f"thumb-{number}", gap="small"):
-                    st.image(thumbnail(sample["data"], sample["kind"] == "whole"), width="stretch")
-                    st.button(name, key=f"use-{number}", on_click=use_picture, args=(sample["data"], sample, name), width="stretch")
+                    st.image(thumbnail(sample["data"], sample["kind"] == "whole"), width="stretch", alt=f"Test picture: {name}")
+                    st.button(name, key=f"use-{number}", on_click=use_picture, width="stretch",
+                              args=(sample["data"], sample, name, address_name(name)))
         st.html('<div class="ps-note">From patients the AI never saw while it was learning. '
                 'Their real answers are known, so you can see when PinkSight is wrong.</div>')
 
@@ -176,31 +133,70 @@ def shows_whole_breast(gray, sample, picture_id):
                     key=f"kind-{picture_id}") == "The whole breast"
 
 
-def choose_area(gray, whole, sample, picture_id, film, panel):
+def brightness_settings(picture_id):
+    """Brightness and contrast for the screen. The AI always reads the original picture."""
+    with st.expander("Brightness and contrast"):
+        light = st.slider("Brightness", -50, 50, 0, key=f"light-{picture_id}")
+        contrast = st.slider("Contrast", -50, 50, 0, key=f"contrast-{picture_id}")
+        swap = st.toggle("Swap black and white", key=f"swap-{picture_id}")
+        st.caption("This changes only what you see. PinkSight always reads the original picture.")
+    return light, contrast, swap
+
+
+def move_box(picture_id, start, across, down):
+    st.session_state[f"centre-{picture_id}"] = (start[0] + across, start[1] + down)
+
+
+def choose_area(gray, whole, sample, picture_id, film, panel, controls):
     """Let the user point at the spot to check. Returns a box, or None if not chosen yet."""
     height, width = gray.shape
     if not whole:
-        film.image(gray, width="stretch")
-        panel.markdown("The whole close-up will be checked.")
+        with panel:
+            st.markdown("The whole close-up will be checked.")
+            tone = brightness_settings(picture_id)
+        film.image(pictures.adjust(gray, *tone), width="stretch", alt="The close-up you chose")
         return 0, 0, width, height
+    zoom = film.segmented_control("Zoom", [1, 2, 4], default=1, format_func=lambda z: f"Zoom {z}x" if z > 1 else "Whole picture",
+                                  required=True, key=f"zoom-{picture_id}", label_visibility="collapsed")
 
-    panel.markdown("**Tap the spot on the mammogram.** Then change the box size until it fits snugly around it.")
-    start_size, centre = 8, None
+    centre_key, start_size = f"centre-{picture_id}", 8
     if sample and "box" in sample:
         left, top, right, bottom = sample["box"]
-        centre = ((left + right) / 2, (top + bottom) / 2)
+        st.session_state.setdefault(centre_key, ((left + right) / 2, (top + bottom) / 2))
         start_size = min(max(round(max(right - left, bottom - top) / width * 100), 1), 60)
-        panel.caption("The box starts on the spot marked by the dataset's experts.")
-    size = panel.slider("Box size", 1, 60, start_size, format="%d%%", key=f"size-{picture_id}")
-
-    tap_key = f"tap-{picture_id}"
-    tap = st.session_state.get(tap_key)
-    if tap:
-        centre = (tap["x"] / tap["width"] * width, tap["y"] / tap["height"] * height)
+    centre = st.session_state.get(centre_key)
+    size = controls.slider("Box size", 1, 60, start_size, format="%d%%", key=f"size-{picture_id}")
     box = pictures.box_around(*centre, size / 100 * width, width, height) if centre else None
+    if box:                                   # near an edge, the box is pushed back inside the picture
+        centre = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+    with panel:
+        st.markdown("**Tap the spot on the mammogram.** Then change the box size until it fits snugly around it.")
+        if sample and "box" in sample:
+            st.caption("The box starts on the spot marked by the dataset's experts.")
+        with st.expander("Move the box in small steps"):
+            start = centre or (width / 2, height / 2)
+            with st.container(horizontal=True, gap="small"):
+                for name, across, down in (("Left", -1, 0), ("Right", 1, 0), ("Up", 0, -1), ("Down", 0, 1)):
+                    st.button(name, key=f"move-{name}", on_click=move_box,
+                              args=(picture_id, start, across * width / 100, down * width / 100))
+            st.caption(f"The box is {start[0] / width:.0%} from the left and {start[1] / height:.0%} from the top."
+                       if centre else "The first step puts a box in the middle of the picture.")
+        tone = brightness_settings(picture_id)
+    view = pictures.zoom_window(centre or (width / 2, height / 2), zoom, width, height)
+    seen = pictures.cut_out(pictures.adjust(gray, *tone), view)
+    inside = tuple(v - view[k % 2] for k, v in enumerate(box)) if box else None
+    tap_key = f"tap-{picture_id}"
+
+    def on_tap():
+        tap = st.session_state[tap_key]
+        st.session_state[centre_key] = (view[0] + tap["x"] / tap["width"] * (view[2] - view[0]),
+                                        view[1] + tap["y"] / tap["height"] * (view[3] - view[1]))
+
     with film:
-        streamlit_image_coordinates(Image.fromarray(pictures.draw_box(gray, box, FILM_WIDTH)), key=tap_key,
-                                    use_column_width="always", image_format="JPEG", jpeg_quality=88)
+        if not centre:
+            st.html('<div class="ps-hint">Tap the spot you want checked</div>')
+        streamlit_image_coordinates(Image.fromarray(pictures.draw_box(seen, inside, FILM_WIDTH)), key=tap_key, on_click=on_tap,
+                                    use_column_width="always", image_format="JPEG", jpeg_quality=88, cursor="crosshair")
     return box
 
 
@@ -218,19 +214,53 @@ def truth_box(words):
     st.html(f'<div class="ps-truth">{words}</div>')
 
 
-def finish_buttons(report, file_name):
-    st.html(f'<div class="ps-note">{NOTICE}</div>')
+def go_to_answer():
+    """After a new answer, bring it into view and let screen readers read it out."""
+    if st.session_state.pop("new_answer", False):
+        st.html("""<script>
+setTimeout(() => {
+  const answer = document.querySelector(".ps-verdict");
+  if (!answer) return;
+  answer.focus({preventScroll: true});
+  const place = answer.getBoundingClientRect();
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (place.top < 0 || place.bottom > innerHeight * 0.6) answer.scrollIntoView({behavior: calm ? "auto" : "smooth"});
+}, 200);
+</script>""", unsafe_allow_javascript=True)
+
+
+def finish(make, file_name, picture_id):
+    """The reader's own opinion, the notice, and the last two buttons."""
+    agree_key, notes_key = f"agree-{picture_id}", f"notes-{picture_id}"
+    st.segmented_control("Do you agree with PinkSight?", ["I agree", "I disagree", "Not sure"], key=agree_key)
+    st.text_area("Your notes", key=notes_key, max_chars=600, height=90,
+                 placeholder="For example: compare with last year's mammogram")
+    st.html('<div class="ps-note">Your opinion and notes go only into the PDF you download. Leave out names and patient numbers.</div>')
+
+    # The report is made when the button is pressed. This box is shared with it, so the last words typed are always in.
+    said = st.session_state.setdefault("said", {})
+    said[picture_id] = (st.session_state.get(agree_key), st.session_state.get(notes_key) or "")
+
+    def make_now():
+        time.sleep(0.5)               # someone may press the button straight after typing, so let the words arrive first
+        return make(*said[picture_id])
+
     with st.container(horizontal=True):
-        st.download_button("Download report (PDF)", report, file_name, "application/pdf", type="primary", on_click="ignore")
+        st.download_button("Download report (PDF)", make_now, file_name,
+                           "application/pdf", type="primary", on_click="ignore")
         st.button("Analyse another picture", on_click=drop_picture, key="another-below")
+    st.html(f'<div class="ps-note">{NOTICE}</div>')
 
 
-def show_result(model, box, area, result, sample):
+def show_result(model, box, area, result, sample, picture_id):
     colour = AMBER if result.flagged else BLUE
     score, line = score_words(result.score, result.threshold)
     side = "right:0" if float(line) > 70 else f"left:{line}%"
+    unsure = f'<div class="ps-unsure">{result.doubt}</div>' if result.borderline else ""
     st.html(f"""
-<div class="ps-verdict" style="color:{colour}">{result.label}</div>
+<h2 class="ps-verdict" tabindex="-1" style="color:{colour}">{result.label}{", but borderline" if result.borderline else ""}</h2>
+<div class="ps-odds">{track_record(result.flagged, model.details)}</div>
+{unsure}
 <div class="ps-score">Malignancy score: <b>{score} out of 100</b></div>
 <div class="ps-track" role="img" aria-label="Score {score} out of 100, flagged from {line}">
   <div class="ps-fill" style="width:{score}%;background:{colour}"></div>
@@ -239,17 +269,20 @@ def show_result(model, box, area, result, sample):
 <div class="ps-ends"><span style="{side}">Flagged from {line}</span></div>
 <div class="ps-note">This is the AI's own score. It is not the chance that the person has cancer.</div>
 """)
+    go_to_answer()
     heat_picture = pictures.overlay_heatmap(area, result.heatmap)
     with st.container(key="looks"):
-        st.image(area, caption="The area it checked", width="stretch")
-        st.image(heat_picture, caption="Amber: what raised the score", width="stretch")
+        st.image(area, caption="The area it checked", width="stretch", alt="The area PinkSight checked")
+        st.image(heat_picture, caption="Amber: what raised the score", width="stretch",
+                 alt="The same area, with amber over the parts that raised the score most")
     if sample and not on_marked_spot(box, sample):
         truth_box("You moved the box off the spot the experts marked, so there is no confirmed answer for this area.")
     elif sample:
         matches = (sample["truth"] == "malignant") == result.flagged
         truth_box(f"<b>The confirmed answer is {sample['truth']}.</b> "
                   + ("PinkSight got this one right." if matches else "PinkSight got this one wrong."))
-    finish_buttons(make_report(result, area, heat_picture, model.details), "PinkSight_report.pdf")
+    finish(lambda opinion, notes: make_report(result, area, heat_picture, model.details, opinion=opinion, notes=notes),
+           "PinkSight_report.pdf", picture_id)
     st.caption(f"Checked in {result.seconds:.1f} seconds.")
 
 
@@ -296,7 +329,7 @@ def compare_with_experts(result, sample):
     return start + f"PinkSight found it and called it {said}" + (", which is right." if said == truth else ", which is wrong.")
 
 
-def show_scan(gray, result, scanner, sample):
+def show_scan(gray, result, scanner, sample, picture_id):
     bad = sum(spot.flagged for spot in result.spots)
     if not result.spots:
         detail = "This does not prove that the breast is healthy. PinkSight misses some lesions."
@@ -306,11 +339,15 @@ def show_scan(gray, result, scanner, sample):
         detail = f"All of them look more {'malignant' if bad else 'benign'}."
     else:
         detail = f"{bad} look{'s' if bad == 1 else ''} more malignant, {len(result.spots) - bad} more benign."
-    st.html(f'<div class="ps-verdict" style="color:{AMBER if bad else BLUE}">{result.headline}</div>'
-            f'<div class="ps-score">{detail}</div>')
+    clear = scanner.details["exam_uk"]["healthy_clear"]
+    odds = "" if not result.spots or clear is None else (
+        f'<div class="ps-odds">In testing, it also marked spots on <b>{1 - clear:.0%}</b> of healthy UK mammograms.</div>')
+    st.html(f'<h2 class="ps-verdict" tabindex="-1" style="color:{AMBER if bad else BLUE}">{result.headline}</h2>'
+            f'<div class="ps-score">{detail}</div>{odds}')
+    go_to_answer()
     for number, spot in enumerate(result.spots, 1):
         with st.container(horizontal=True, vertical_alignment="center"):
-            st.image(pictures.cut_out(gray, spot.box), width=92)
+            st.image(pictures.cut_out(gray, spot.box), width=92, alt=f"Close-up of spot {number}")
             score, line = score_words(spot.score, scanner.rule["line"])
             st.markdown(f"**Spot {number}: {spot.label}**  \nMalignancy score {score} out of 100. Flagged from {line}.",
                         width="stretch")
@@ -318,7 +355,8 @@ def show_scan(gray, result, scanner, sample):
         st.caption("On the mammogram, amber means likely malignant and blue means likely benign.")
     if sample:
         truth_box(compare_with_experts(result, sample))
-    finish_buttons(make_scan_report(result, mark_spots(gray, result.spots), detail, scanner.details), "PinkSight_scan.pdf")
+    finish(lambda opinion, notes: make_scan_report(result, mark_spots(gray, result.spots), detail, scanner.details,
+                                                   opinion=opinion, notes=notes), "PinkSight_scan.pdf", picture_id)
     st.caption(f"Scanned in {result.seconds:.1f} seconds.")
 
 
@@ -329,16 +367,20 @@ def scan_whole(scanner, gray, sample, picture_id, film, panel):
     shown = st.session_state.get("scanned")
     result = shown[1] if shown and shown[0] == picture_id else None
     refused = bool(shown) and shown[0] == picture_id and result is None
-    film.image(mark_spots(gray, result.spots if result else [], sample.get("box") if sample and result else None), width="stretch")
+    with panel:
+        tone = brightness_settings(picture_id)
+    film.image(mark_spots(pictures.adjust(gray, *tone), result.spots if result else [], sample.get("box") if sample and result else None),
+                 width="stretch", alt=f"The mammogram, with {len(result.spots)} marked spots" if result else "The mammogram you chose")
     with panel:
         if result:
-            show_scan(gray, result, scanner, sample)
+            show_scan(gray, result, scanner, sample, picture_id)
         elif refused:
             st.error(NOT_A_MAMMOGRAM.format(what="a whole mammogram")
                      + "If it is a close-up of one spot, choose \"Only a close-up of the spot\".")
         elif st.button("Scan this mammogram", type="primary", width="stretch"):
             with st.spinner("Scanning the whole breast..."):
                 st.session_state.scanned = (picture_id, scanner.scan(gray))
+                st.session_state.new_answer = True
             st.rerun()
 
 
@@ -355,19 +397,25 @@ def is_mammogram(model, scanner, gray, area, box, whole):
 
 def check_tab(model, scanner):
     picture = st.session_state.get("picture")
+    if picture is None:                       # after a refresh, a test picture is still in the web address
+        for name, sample in test_pictures(model, scanner).items():
+            if address_name(name) == st.query_params.get("example"):
+                picture = st.session_state.picture = {"data": sample["data"], "sample": sample, "name": name}
     if picture is None:
         choose_picture(model, scanner)
         return
     data, sample = picture["data"], picture["sample"]
+    steps = st.container()
     with st.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute"):
         st.markdown(f"**{picture['name']}**", width="content")
         st.button("Choose another picture", on_click=drop_picture, key="another-above")
     try:
-        gray = pictures.read_upload(data)
+        if "gray" not in picture:             # open the file once, and keep the pixels only for this visit
+            picture["gray"], picture["id"] = pictures.read_upload(data), hashlib.sha1(data).hexdigest()[:12]
     except pictures.ImageProblem as problem:
         st.error(str(problem))
         return
-    picture_id = hashlib.sha1(data).hexdigest()[:12]
+    gray, picture_id = picture["gray"], picture["id"]
     film_side, panel = st.columns([5, 7], gap="large")
     film = film_side.container(key="film")
     with panel:
@@ -377,29 +425,41 @@ def check_tab(model, scanner):
                            horizontal=True, key=f"way-{picture_id}")
             if way == "Scan the whole mammogram":
                 scan_whole(scanner, gray, sample, picture_id, film, panel)
+                with steps:
+                    show_steps(3 if (st.session_state.get("scanned") or [None])[0] == picture_id else 2, scanner)
                 return
-    box = choose_area(gray, whole, sample, picture_id, film, panel)
+    guide, controls_place, answer = panel.container(), panel.empty(), panel.container()
+    checked = st.session_state.get("checked")
+    size = st.session_state.get(f"size-{picture_id}")
+    spot_now = (picture_id, st.session_state.get(f"centre-{picture_id}"), size)
+    done = bool(checked) and checked[0] == spot_now
+    # On a phone, the look sheet keeps "controls-open" at the bottom of the screen, so the box and its size are seen together.
+    controls = controls_place.container(key="controls-done" if done else "controls-open")
+    box = choose_area(gray, whole, sample, picture_id, film, guide, controls)
+    with steps:
+        show_steps(3 if done and checked[2] else 2, None)
     if box is None:
+        controls.button("Analyse this area", type="primary", width="stretch", disabled=True, help="Tap the spot first")
         return
     area = pictures.cut_out(gray, box)
-    with panel:
-        if area.std() < 2:
-            st.error("That box is over an empty part of the picture. Tap on the breast itself.")
-            return
-        checked = st.session_state.get("checked")
-        done = bool(checked) and checked[:2] == (picture_id, box)
-        if not done and st.button("Analyse this area", type="primary", width="stretch"):
-            bar = st.progress(5, "Checking that this is a mammogram")
-            result = None
-            if is_mammogram(model, scanner, gray, area, box, whole):
-                result = model.check(area, lambda step, of: bar.progress(20 + 80 * step // of, f"Reading the area, look {min(step + 1, of)} of {of}"))
-            st.session_state.checked = (picture_id, box, result)
-            st.rerun()
+    if area.std() < 2:
+        answer.error("That box is over an empty part of the picture. Tap on the breast itself.")
+        return
+    slot = controls.empty()
+    if not done and slot.button("Analyse this area", type="primary", width="stretch"):
+        bar = slot.progress(5, "Checking that this is a mammogram")
+        result = None
+        if is_mammogram(model, scanner, gray, area, box, whole):
+            result = model.check(area, lambda step, of: bar.progress(20 + 80 * step // of, f"Reading the area, look {min(step + 1, of)} of {of}"))
+        spot_now = (picture_id, st.session_state.get(f"centre-{picture_id}"), st.session_state.get(f"size-{picture_id}"))
+        st.session_state.checked, st.session_state.new_answer = (spot_now, box, result), True
+        st.rerun()
+    with answer:
         if done and checked[2] is None:
             st.error(NOT_A_MAMMOGRAM.format(what="part of a mammogram")
                      + "If it shows a whole breast, choose \"The whole breast\". Keep the box inside the breast.")
         elif done:
-            show_result(model, box, area, checked[2], sample)
+            show_result(model, box, area, checked[2], sample, picture_id)
 
 
 def percent(value):
@@ -530,7 +590,7 @@ def about_tab(model):
         with st.container(key="example"):
             for number, (picture, title, words) in enumerate(steps, 1):
                 with st.container(key=f"step-{number}"):
-                    st.image(picture, width="stretch")
+                    st.image(picture, width="stretch", alt=f"Step {number}: {title}")
                     st.markdown(f"**{number}. {title}**  \n{words}")
     what, who = st.columns(2, gap="large")
     what.markdown("""
@@ -568,9 +628,9 @@ Kerama Sylvia and Harlet Ongaya, School of Informatics and Innovative Systems, J
 
 
 st.html(f"""
-<div class="ps-hero{' ps-small' if 'picture' in st.session_state else ''}">
-  <div class="ps-name">PinkSight</div>
-  <div class="ps-sub">A second opinion on mammograms, in seconds</div>
+<div class="ps-hero{' ps-small' if 'picture' in st.session_state or 'example' in st.query_params else ''}">
+  <h1 class="ps-name">PinkSight</h1>
+  <div class="ps-sub">A second opinion on mammograms</div>
   <div class="ps-rule">Decision support only. The final decision rests with the radiologist.</div>
 </div>
 """)

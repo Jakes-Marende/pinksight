@@ -9,7 +9,7 @@ import json
 import threading
 import time
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -29,10 +29,25 @@ class Result:
     threshold: float        # scores at or above this are flagged
     heatmap: np.ndarray     # small map, 0 to 1
     seconds: float
+    looks: list = field(default_factory=list)       # the score from each direction, before averaging
 
     @property
     def flagged(self):
         return self.score >= self.threshold
+
+    @property
+    def borderline(self):
+        """True when the looks disagree: some are above the line and some are below it."""
+        return 0 < self.looks_above < len(self.looks)
+
+    @property
+    def looks_above(self):
+        return sum(look >= self.threshold for look in self.looks)
+
+    @property
+    def doubt(self):
+        return (f"PinkSight looked at this spot from {len(self.looks)} directions, and they do not agree: {self.looks_above} "
+                f"said malignant and {len(self.looks) - self.looks_above} said benign. Treat it as unclear and look again.")
 
     @property
     def label(self):
@@ -103,7 +118,7 @@ class PinkSightModel:
         heat = np.maximum(np.mean(heats, axis=0), 0)
         if heat.max() > 0:
             heat = heat / heat.max()
-        return Result(float(np.mean(scores)), self.threshold, heat, time.perf_counter() - started)
+        return Result(float(np.mean(scores)), self.threshold, heat, time.perf_counter() - started, scores)
 
 
 def find_model_file(folder=HERE):

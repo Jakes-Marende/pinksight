@@ -51,7 +51,8 @@ def read_upload(data):
         spread = max(float(pixels.max() - pixels.min()), 1.0)
         gray = ((pixels - pixels.min()) / spread * 255).astype(np.uint8)
     else:
-        rgb = np.asarray(picture.convert("RGB")).astype(np.int16)
+        # A small copy is enough to notice colour, and much faster on a big mammogram.
+        rgb = np.asarray(picture.convert("RGB").reduce(max(1, min(picture.size) // 300))).astype(np.int16)
         colourfulness = (rgb.max(axis=2) - rgb.min(axis=2)).mean()
         if colourfulness > 18:
             raise ImageProblem("This looks like a colour photo. Mammograms are "
@@ -60,7 +61,7 @@ def read_upload(data):
 
     if min(gray.shape) < MIN_SIDE:
         raise ImageProblem("This picture is too small to analyse.")
-    if gray.std() < 2:
+    if cv2.meanStdDev(gray)[1].item() < 2:
         raise ImageProblem("This picture is blank, so there is nothing to analyse.")
     return gray
 
@@ -78,11 +79,27 @@ def cut_out(gray, box):
     return gray[top:bottom, left:right]
 
 
+def zoom_window(centre, zoom, width, height):
+    """The part of the picture to show when zoomed in, kept inside the picture: (left, top, right, bottom)."""
+    wide, high = round(width / zoom), round(height / zoom)
+    left = int(min(max(centre[0] - wide / 2, 0), width - wide))
+    top = int(min(max(centre[1] - high / 2, 0), height - high))
+    return left, top, left + wide, top + high
+
+
+def adjust(gray, light=0, contrast=0, swap=False):
+    """Brightness and contrast for the screen only, from -50 to 50. The AI never sees this version."""
+    levels = np.arange(256, dtype=np.float32)
+    levels = (levels - 128) * 2 ** (contrast / 25) + 128 + 2.56 * light
+    levels = np.clip(levels, 0, 255).astype(np.uint8)
+    return cv2.LUT(gray, 255 - levels if swap else levels)
+
+
 def draw_box(gray, box, display_width):
     """A small copy of the mammogram with the chosen area outlined."""
     scale = display_width / gray.shape[1]
     small = cv2.resize(gray, (display_width, round(gray.shape[0] * scale)),
-                       interpolation=cv2.INTER_AREA)
+                       interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
     rgb = cv2.cvtColor(small, cv2.COLOR_GRAY2RGB)
     if box is not None:
         left, top, right, bottom = [round(v * scale) for v in box]

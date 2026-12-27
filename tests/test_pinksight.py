@@ -11,8 +11,8 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import image_tools as pictures
-from model_tools import HERE, Engine, PinkSightModel, find_model_file, score_words
-from report import make_report, make_scan_report
+from model_tools import HERE, Engine, PinkSightModel, Result, find_model_file, score_words
+from report import make_report, make_scan_report, track_record
 import scan_tools as scan
 
 rng = np.random.default_rng(0)
@@ -95,10 +95,34 @@ def test_outline_never_covers_a_tiny_spot():
     assert (shown != 90).any()                                      # but an outline is there
 
 
+def test_screen_settings_change_only_a_copy():
+    before = spot()
+    original = before.copy()
+    assert (pictures.adjust(before) == original).all()                       # nothing moved: nothing changes
+    assert pictures.adjust(before, light=30).mean() > original.mean()
+    assert pictures.adjust(before, contrast=30).std() > original.std()
+    assert (pictures.adjust(before, swap=True) == 255 - original).all()
+    assert (before == original).all()                                        # the picture the AI reads is untouched
+
+
+@pytest.mark.parametrize("centre", [(0, 0), (500, 800), (999, 1599)])
+@pytest.mark.parametrize("zoom", [1, 2, 4])
+def test_zoom_stays_inside_the_picture(centre, zoom):
+    left, top, right, bottom = pictures.zoom_window(centre, zoom, 1000, 1600)
+    assert 0 <= left < right <= 1000 and 0 <= top < bottom <= 1600
+    assert (right - left, bottom - top) == (1000 // zoom, 1600 // zoom)
+
+
+@pytest.mark.parametrize("looks, borderline", [([.9, .8, .7, .9], False), ([.1, .1, .0, .1], False), ([.21, .18, .21, .10], True)])
+def test_borderline_means_the_looks_disagree(looks, borderline):
+    result = Result(float(np.mean(looks)), 0.182, np.zeros((8, 8)), 0.1, looks)
+    assert result.borderline == borderline
+
+
 def test_look_files_are_stored_with_the_app():
     # The font and artwork must not come from the internet, because hospitals may be offline.
     settings = (pictures_folder / ".streamlit" / "config.toml").read_text()
-    for name in ("icon.png", "mark.png", "hero.svg", "AtkinsonHyperlegibleNext-Regular.ttf", "AtkinsonHyperlegibleNext-Bold.ttf"):
+    for name in ("icon.png", "mark.png", "hero.svg", "look.css", "AtkinsonHyperlegibleNext-Regular.ttf", "AtkinsonHyperlegibleNext-Bold.ttf"):
         assert (pictures_folder / "static" / name).exists()
     assert "http" not in settings
 
@@ -149,6 +173,18 @@ def test_report_is_a_pdf():
     result = model.check(area)
     pdf = make_report(result, area, pictures.overlay_heatmap(area, result.heatmap), model.details)
     assert pdf.startswith(b"%PDF") and len(pdf) > 5000
+    # The longest allowed notes, with letters the font does not have, still fit and do not crash.
+    with_notes = make_report(result, area, pictures.overlay_heatmap(area, result.heatmap), model.details,
+                             opinion="I disagree", notes="Tazama tena \u2764 " * 40)
+    assert len(with_notes) > len(pdf)
+
+
+@needs_model
+def test_track_record_matches_the_test_results():
+    details = PinkSightModel(find_model_file()).details
+    r = details["test_results"]
+    assert f"{r['precision']:.0%}" in track_record(True, details)
+    assert "cancers it missed" in track_record(False, details)
 
 
 # Version 3: scanning whole mammograms
