@@ -1,104 +1,123 @@
-"""Makes the one-page PDF summary that the user can download."""
+"""Makes the one-page PDF reports that the user can download."""
 import io
 from datetime import datetime
+from pathlib import Path
 
 from fpdf import FPDF
 from PIL import Image
 
 from model_tools import score_words
 
+STATIC = Path(__file__).parent / "static"
+INK, PINK, GREY = (58, 15, 34), (246, 184, 203), (100, 85, 93)
+AMBER, BLUE = (176, 98, 0), (0, 112, 128)          # darker than on screen, so they are readable on white paper
+
 NOTICE = ("PinkSight is a student prototype trained on public research images. It is not a "
           "medical device and does not give a diagnosis. The final decision rests with a "
           "qualified radiologist.")
 
 
-def make_report(result, area_picture, heat_picture, details, now=None):
-    now = now or datetime.now()
-    pdf = FPDF(format="A4")
-    pdf.set_margins(20, 18, 20)
-    pdf.add_page()
-    pdf.set_font("Helvetica", "B", 20)
-    pdf.cell(0, 10, "PinkSight result summary", new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font("Helvetica", size=10)
-    pdf.set_text_color(90)
-    pdf.cell(0, 7, f"Created {now:%d %B %Y, %H:%M}", new_x="LMARGIN", new_y="NEXT")
-    if details.get("practice_model"):
-        pdf.set_text_color(180, 30, 30)
-        pdf.cell(0, 7, "PRACTICE MODEL: this result means nothing.", new_x="LMARGIN", new_y="NEXT")
-    pdf.ln(4)
+class Page(FPDF):
+    """One A4 page with the pink band on top."""
 
-    pdf.set_text_color(20)
-    pdf.set_font("Helvetica", "B", 16)
-    pdf.cell(0, 9, result.label, new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font("Helvetica", size=11)
+    def __init__(self, title, details, now):
+        super().__init__(format="A4")
+        for style, name in (("", "Regular"), ("B", "Bold")):
+            self.add_font("Atkinson", style, STATIC / f"AtkinsonHyperlegibleNext-{name}.ttf")
+        self.set_margins(20, 14, 20)
+        self.c_margin = 0
+        self.set_auto_page_break(True, 12)
+        self.set_title(title)
+        self.add_page()
+        self.set_fill_color(*PINK)
+        self.rect(0, 0, 210, 38, "F")
+        self.image(STATIC / "mark.png", x=170, y=9, w=20)
+        self.text_block("PinkSight", 26, "B", INK, 11)
+        self.text_block(f"{title}, {now:%d %B %Y, %H:%M}", 11, "", INK, 6)
+        self.set_y(46)
+        if details.get("practice_model"):
+            self.text_block("PRACTICE MODEL: this result means nothing.", 11, "B", (180, 30, 30))
+
+    def text_block(self, words, size=11, style="", colour=(30, 20, 26), height=6):
+        self.set_font("Atkinson", style, size)
+        self.set_text_color(*colour)
+        self.multi_cell(0, height, words, new_x="LMARGIN", new_y="NEXT", align="L")
+
+    def notice(self):
+        self.ln(4)
+        self.set_draw_color(*PINK)
+        self.set_line_width(0.8)
+        self.line(20, self.get_y(), 190, self.get_y())
+        self.ln(4)
+        self.text_block(NOTICE, 11, "B")
+        self.ln(3)
+        self.text_block("Notes from the radiologist:", 11, "", GREY)
+
+
+def picture_file(pixels, size=None):
+    buffer = io.BytesIO()
+    picture = Image.fromarray(pixels).convert("RGB")
+    (picture.resize(size) if size else picture).save(buffer, "JPEG", quality=90)
+    return buffer
+
+
+def make_report(result, area_picture, heat_picture, details, now=None):
+    """One page about one checked spot."""
+    pdf = Page("Report on one marked spot", details, now or datetime.now())
+    colour = AMBER if result.flagged else BLUE
     score, line = score_words(result.score, result.threshold)
-    pdf.multi_cell(0, 6, f"Malignancy score: {score} out of 100. PinkSight flags anything scoring {line} or more.",
-                   new_x="LMARGIN", new_y="NEXT", align="L")
-    pdf.ln(5)
+    pdf.text_block(result.label, 24, "B", colour, 11)
+    pdf.text_block(f"Malignancy score: {score} out of 100. PinkSight flags anything from {line}.", 12)
+    pdf.ln(3)
+
+    top = pdf.get_y()                                  # the same score line as on the screen
+    pdf.set_fill_color(228, 218, 223)
+    pdf.rect(20, top, 170, 4, "F")
+    pdf.set_fill_color(*colour)
+    pdf.rect(20, top, max(1.7 * float(score), 0.5), 4, "F")
+    pdf.set_fill_color(*INK)
+    pdf.rect(20 + 1.7 * float(line) - 0.4, top - 1.5, 0.8, 7, "F")
+    pdf.set_y(top + 12)
 
     top = pdf.get_y()
-    for column, (picture, caption) in enumerate([(area_picture, "Area checked"),
-                                                 (heat_picture, "What influenced the score")]):
-        buffer = io.BytesIO()
-        Image.fromarray(picture).convert("RGB").resize((500, 500)).save(buffer, "PNG")
+    for column, (picture, caption) in enumerate([(area_picture, "The area it checked"),
+                                                 (heat_picture, "Amber: what raised the score")]):
         left = 20 + column * 88
-        pdf.image(buffer, x=left, y=top, w=80, h=80)
-        pdf.set_xy(left, top + 82)
-        pdf.set_font("Helvetica", size=10)
-        pdf.cell(80, 6, caption)
+        pdf.image(picture_file(picture, (600, 600)), x=left, y=top, w=82, h=82)
+        pdf.set_xy(left, top + 83)
+        pdf.set_font("Atkinson", size=10)
+        pdf.set_text_color(*GREY)
+        pdf.cell(82, 6, caption)
     pdf.set_xy(20, top + 95)
 
     results = details["test_results"]
-    pdf.set_font("Helvetica", "B", 12)
-    pdf.cell(0, 8, "How reliable is it?", new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font("Helvetica", size=11)
-    pdf.multi_cell(0, 6,
-                   f"On {results['images']} test pictures it had never seen, PinkSight caught "
-                   f"{results['recall'] * 100:.0f}% of the cancers (recall). When it flagged a "
-                   f"picture as malignant, it was right {results['precision'] * 100:.0f}% of the "
-                   f"time (precision).", new_x="LMARGIN", new_y="NEXT", align="L")
-    pdf.ln(5)
-    pdf.set_font("Helvetica", "B", 11)
-    pdf.multi_cell(0, 6, NOTICE, new_x="LMARGIN", new_y="NEXT", align="L")
+    pdf.text_block("How reliable is it?", 14, "B", height=8)
+    pdf.text_block(f"On {results['images']} test pictures it had never seen, PinkSight caught "
+                   f"{results['recall'] * 100:.0f}% of the malignant spots. When it said malignant, it was right "
+                   f"{results['precision'] * 100:.0f}% of the time.")
+    pdf.notice()
     return bytes(pdf.output())
 
 
 def make_scan_report(result, marked_picture, detail, details, now=None):
     """One page about a whole-mammogram scan."""
-    now = now or datetime.now()
-    pdf = FPDF(format="A4")
-    pdf.set_margins(20, 18, 20)
-    pdf.add_page()
-
-    def text(words, size=11, style="", colour=20, height=6):
-        pdf.set_font("Helvetica", style, size)
-        pdf.set_text_color(*(colour if isinstance(colour, tuple) else (colour,) * 3))
-        pdf.multi_cell(0, height, words, new_x="LMARGIN", new_y="NEXT", align="L")
-
-    text("PinkSight scan summary", 20, "B", height=10)
-    text(f"Created {now:%d %B %Y, %H:%M}", 10, colour=90)
-    if details.get("practice_model"):
-        text("PRACTICE MODEL: this result means nothing.", 10, colour=(180, 30, 30))
-    pdf.ln(3)
-    text(result.headline, 16, "B", height=9)
-    text(detail)
+    pdf = Page("Report on a whole mammogram", details, now or datetime.now())
+    pdf.text_block(result.headline, 22, "B", AMBER if any(s.flagged for s in result.spots) else BLUE, 10)
+    pdf.text_block(detail, 12)
     pdf.ln(3)
 
     high, wide = marked_picture.shape[:2]
-    picture_high = min(120.0, 170.0 * high / wide)
-    buffer = io.BytesIO()
-    Image.fromarray(marked_picture).save(buffer, "PNG")
-    pdf.image(buffer, x=20, y=pdf.get_y(), h=picture_high)
+    picture_high = min(112.0, 170.0 * high / wide)
+    pdf.image(picture_file(marked_picture), x=20, y=pdf.get_y(), h=picture_high)
     pdf.set_y(pdf.get_y() + picture_high + 4)
     for number, spot in enumerate(result.spots, 1):
-        text(f"Spot {number}: {spot.label}, malignancy score {spot.score * 100:.0f} out of 100.")
+        pdf.text_block(f"Spot {number}: {spot.label}, malignancy score {spot.score * 100:.0f} out of 100.")
     pdf.ln(3)
 
     exam = details["exam_uk"]
     share = lambda v: "an untested share" if v is None else f"{v * 100:.0f}%"
-    text("How reliable is it?", 12, "B", height=8)
-    text(f"On {exam['mammograms']} UK mammograms it had never seen, PinkSight found {share(exam['malignant_found'])} of the "
-         f"malignant lesions and left {share(exam['healthy_clear'])} of the healthy mammograms clear.")
-    pdf.ln(3)
-    text(NOTICE, 11, "B")
+    pdf.text_block("How reliable is it?", 14, "B", height=8)
+    pdf.text_block(f"On {exam['mammograms']} UK mammograms it had never seen, PinkSight found {share(exam['malignant_found'])} of the "
+                   f"malignant lesions and left {share(exam['healthy_clear'])} of the healthy mammograms clear.")
+    pdf.notice()
     return bytes(pdf.output())

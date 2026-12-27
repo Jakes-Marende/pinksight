@@ -20,6 +20,9 @@ needs_scanner = pytest.mark.skipif(scan.find_scanner_file(HERE) is None, reason=
 needs_model = pytest.mark.skipif(find_model_file() is None, reason="no trained model yet")
 
 
+pictures_folder = Path(pictures.__file__).parent
+
+
 def as_file(pixels, kind="PNG"):
     buffer = io.BytesIO()
     Image.fromarray(pixels).save(buffer, kind)
@@ -90,6 +93,14 @@ def test_outline_never_covers_a_tiny_spot():
     left, top, right, bottom = [round(v * 330 / 3000) for v in box]
     assert (shown[top:bottom + 1, left:right + 1] == 90).all()      # the spot itself is untouched
     assert (shown != 90).any()                                      # but an outline is there
+
+
+def test_look_files_are_stored_with_the_app():
+    # The font and artwork must not come from the internet, because hospitals may be offline.
+    settings = (pictures_folder / ".streamlit" / "config.toml").read_text()
+    for name in ("icon.png", "mark.png", "hero.svg", "AtkinsonHyperlegibleNext-Regular.ttf", "AtkinsonHyperlegibleNext-Bold.ttf"):
+        assert (pictures_folder / "static" / name).exists()
+    assert "http" not in settings
 
 
 # FR4, FR5, FR6 and NFR1: need the trained model

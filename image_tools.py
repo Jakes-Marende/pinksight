@@ -87,8 +87,9 @@ def draw_box(gray, box, display_width):
     if box is not None:
         left, top, right, bottom = [round(v * scale) for v in box]
         # Draw just outside the chosen area, so the outline never covers a tiny spot.
-        gap = max(3, (18 - (right - left)) // 2)
-        cv2.rectangle(rgb, (left - gap, top - gap), (right + gap, bottom + gap), (95, 198, 214), 2)
+        pen = max(2, display_width // 180)
+        gap = max(3, pen, (display_width // 18 - (right - left)) // 2)
+        cv2.rectangle(rgb, (left - gap, top - gap), (right + gap, bottom + gap), (246, 184, 203), pen)
     return rgb
 
 
@@ -98,5 +99,5 @@ def overlay_heatmap(gray, heatmap):
     heat = cv2.resize(heatmap.astype(np.float32), (width, height), interpolation=cv2.INTER_CUBIC)
     heat = np.clip(heat, 0, 1)[..., None] * 0.6
     base = cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB).astype(np.float32)
-    amber = np.array([237, 165, 60], dtype=np.float32)
+    amber = np.array([242, 167, 59], dtype=np.float32)
     return (base * (1 - heat) + amber * heat).astype(np.uint8)

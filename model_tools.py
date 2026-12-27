@@ -88,12 +88,14 @@ class PinkSightModel:
         photo_like, strangeness = (first, second) if self.details["doorkeeper"]["photo_first"] else (second, first)
         return photo_like <= 0.5 and strangeness <= 1.0
 
-    def check(self, gray):
-        """Prepare the picture, show it to the AI in each direction, average the answers."""
+    def check(self, gray, tell=lambda step, of: None):
+        """Prepare the picture, show it to the AI in each direction, average the answers.
+        'tell' hears how far it is, for the progress bar."""
         started = time.perf_counter()
         prepared = prepare_image(gray, self.engine.size)
         scores, heats = [], []
-        for flip in self.flips:
+        for step, flip in enumerate(self.flips):
+            tell(step, len(self.flips))
             answers = self.engine(np.flip(prepared, axis=flip) if flip else prepared)
             scores.append(next(float(a) for a in answers if a.size == 1))
             heat = next(a for a in answers if a.size > 1)
