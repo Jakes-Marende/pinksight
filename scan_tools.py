@@ -191,7 +191,8 @@ class Scanner:
     def __init__(self, zip_path, judge, engine_class):
         with zipfile.ZipFile(zip_path) as bundle:
             self.details = json.loads(bundle.read("scan_details.json"))
-            self.engine = engine_class(bundle.read("scanner.tflite"))
+            # One scanner, or a team whose answers are averaged.
+            self.engines = [engine_class(bundle.read(n)) for n in ("scanner.tflite", "scanner_2.tflite") if n in bundle.namelist()]
             self.door = engine_class(bundle.read("scan_doorkeeper.tflite"))
             self.samples = [dict(s, data=bundle.read(s["file"])) for s in self.details.get("samples", [])]
         self.judge = judge
@@ -208,13 +209,20 @@ class Scanner:
     def is_mammogram(self, gray):
         return self.looks_right(prepare_whole(gray))
 
+    def answers(self, picture):
+        """What each cell looks like. Every scanner looks twice, once in a mirror, and all answers are averaged."""
+        looks = [engine(picture)[0] for engine in self.engines]
+        if self.details.get("look_twice"):
+            looks += [engine(picture[:, ::-1])[0][:, ::-1] for engine in self.engines]
+        return np.mean(looks, axis=0)
+
     def scan(self, gray):
         """Returns a ScanResult, or None if this does not look like a whole mammogram."""
         started = time.perf_counter()
         prepared = prepare_whole(gray)
         if not self.looks_right(prepared):
             return None
-        answers = self.engine(prepared.picture)[0]
+        answers = self.answers(prepared.picture)
         spots = []
         for spot in find_spots(answers, prepared.cells, self.details["mark_line"]):
             score = malignancy(gray, prepared, spot, self.judge, self.rule)

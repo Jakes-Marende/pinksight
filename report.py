@@ -1,10 +1,22 @@
 """Makes the one-page PDF reports that the user can download."""
 import io
+import sys
 from datetime import datetime
+from importlib.machinery import FileFinder, SourceFileLoader
 from pathlib import Path
 
-from fpdf import FPDF
 from PIL import Image
+
+if sys.platform == "win32":
+    # fontTools has sped-up parts that are not signed, so Smart App Control may block them. The plain versions give the same result.
+    class PlainFontTools:
+        @staticmethod
+        def find_spec(name, path=None, target=None):
+            if name.startswith("fontTools.") and path:
+                return FileFinder(list(path)[0], (SourceFileLoader, [".py"])).find_spec(name)
+    sys.meta_path.insert(0, PlainFontTools)
+
+from fpdf import FPDF
 
 from model_tools import score_words
 

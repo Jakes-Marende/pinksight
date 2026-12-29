@@ -8,7 +8,8 @@ A student prototype that gives a second opinion on suspicious spots in mammogram
 
 | File | What it does |
 |---|---|
-| `notebook/PinkSight_Training_v2.ipynb` | Teaches and tests the AI. Runs in Google Colab. |
+| `notebook/PinkSight_Training_v2_1_team.ipynb` | Teaches and tests version 2.1, the AI the app uses. Needs a computer with a strong NVIDIA card. |
+| `notebook/PinkSight_Training_v2.ipynb` | Teaches and tests version 2. Runs in Google Colab. |
 | `notebook/PinkSight_Training_v3_scanner.ipynb` | Teaches and tests the scanner. Run it after version 2 is on GitHub. |
 | `notebook/PinkSight_Training.ipynb` | The first version, kept as a record. |
 | `app.py` | The web app people see. |
@@ -20,21 +21,32 @@ A student prototype that gives a second opinion on suspicious spots in mammogram
 | `START_PINKSIGHT.bat` | Starts the app on a Windows computer with a double-click. |
 | `requirements.txt` | The list of free tools the app needs. |
 | `tests/` | Automatic checks that everything still works. |
-| `pinksight_model_v2.zip` | The trained AI. **You add this in Part 1.** If an older `pinksight_model.zip` is also here, the app uses the newer version. |
+| `pinksight_model_v2_1.zip` | The settings, test results and test pictures of version 2.1. The app always uses the newest version it finds. |
+| `pinksight_part_1_of_10.zip` to `pinksight_part_10_of_10.zip` | The ten AIs that make up version 2.1. **All ten must be here.** |
+| `pinksight_model_v2.zip` and `pinksight_model.zip` | Versions 2 and 1, kept so that you can go back. |
+| `windows_engine/` | The same AIs in the form that Windows needs. |
 | `pinksight_scanner.zip` | The trained scanner, from the version 3 notebook. Without it, the app only checks spots you mark yourself. |
 
-## Part 1. Train the AI
+## Part 1. The trained AI
 
-1. Open https://colab.research.google.com on a laptop and sign in with a Google account.
-2. **File → Upload notebook**, then choose `PinkSight_Training_v2.ipynb`.
-3. **Runtime → Change runtime type → T4 GPU → Save**.
-4. **Runtime → Run all**. Keep the tab open until `pinksight_model_v2.zip` downloads.
-5. Put `pinksight_model_v2.zip` in this folder, next to `app.py`. Do not unzip it.
+Version 2.1 is already trained and in this folder, so you can go straight to Part 2.
+
+It was tested on 509 pictures from 235 patients it had never seen:
+
+| Measure | Version 1 | Version 2 | Version 2.1 |
+|---|---|---|---|
+| Malignant spots caught (recall) | 90.2% | 88.8% | **92.1%** |
+| Benign spots cleared (specificity) | 35.7% | 51.0% | 41.8% |
+| Overall skill (AUC, where 0.5 is guessing) | 0.775 | 0.819 | 0.836 |
+
+All three versions were tested on the same patients, so these patients have been used three times. Each version's line between benign and malignant was set on other patients.
+
+To train it again, run `notebook/PinkSight_Training_v2_1_team.ipynb` from top to bottom. It took 2.5 hours on an NVIDIA RTX 3080 Ti laptop card.
 
 ## Part 2. Put the app online
 
 1. On https://github.com, create a new public repository called `pinksight`.
-2. Choose **uploading an existing file** and drag in everything from this folder, including `pinksight_model_v2.zip`. Press **Commit changes**.
+2. Choose **uploading an existing file** and drag in everything from this folder, including the folders. GitHub accepts at most 100 files at a time, and at most 25 MB per file. Press **Commit changes**.
 3. On https://share.streamlit.io, sign in with GitHub. Click **Create app**, then **Yup, I have an app**. Choose the `pinksight` repository, branch `main`, main file `app.py`.
 4. You get a link that works on any phone or laptop.
 

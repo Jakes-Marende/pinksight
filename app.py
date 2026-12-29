@@ -2,7 +2,11 @@
 import base64
 import hashlib
 import io
+import json
+import os
 import time
+import zipfile
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -27,6 +31,12 @@ st.html(f"<style>{look}</style>")
 @st.cache_resource(show_spinner="Loading the AI...")
 def load_model(path, modified):          # 'modified' makes the app notice a new model file
     return PinkSightModel(path)
+
+
+@st.cache_data(show_spinner=False)
+def scanner_judge(path, modified):
+    with zipfile.ZipFile(path) as bundle:
+        return json.loads(bundle.read("scan_details.json"))["judge_version"]
 
 
 @st.cache_resource(show_spinner="Loading the scanner...")
@@ -171,8 +181,8 @@ def choose_area(gray, whole, sample, picture_id, film, panel, controls):
         centre = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
     with panel:
         st.markdown("**Tap the spot on the mammogram.** Then change the box size until it fits snugly around it.")
-        if sample and "box" in sample:
-            st.caption("The box starts on the spot marked by the dataset's experts.")
+        st.caption(("The box starts on the spot marked by the dataset's experts. " if sample and "box" in sample else "")
+                   + "Only mark a spot that looks suspicious. On ordinary tissue, PinkSight usually says \"likely malignant\".")
         with st.expander("Move the box in small steps"):
             start = centre or (width / 2, height / 2)
             with st.container(horizontal=True, gap="small"):
@@ -318,10 +328,15 @@ def compare_with_experts(result, sample):
                                                     else "PinkSight raised a false alarm.")
     if "box" not in sample:
         return f"<b>The confirmed answer is {truth}.</b> The experts did not record where."
+    # The same rule as in the exams: the middle of the mark is on the lesion, or at most 40 scanner pixels outside it.
+    # A mark is 144 scanner pixels wide.
     left, top, right, bottom = sample["box"]
-    reach = 0.5 * (right - left) + 0.6 * (result.spots[0].box[2] - result.spots[0].box[0]) if result.spots else 0
-    x, y = (left + right) / 2, (top + bottom) / 2
-    on = [s for s in result.spots if abs((s.box[0] + s.box[2]) / 2 - x) < reach and abs((s.box[1] + s.box[3]) / 2 - y) < reach]
+    on = []
+    for spot in result.spots:
+        spare = (spot.box[2] - spot.box[0]) * 40 / 144
+        x, y = (spot.box[0] + spot.box[2]) / 2, (spot.box[1] + spot.box[3]) / 2
+        if left - spare <= x <= right + spare and top - spare <= y <= bottom + spare:
+            on.append(spot)
     start = f"<b>The confirmed answer is {truth}</b> (the white circle). "
     if not on:
         return start + "PinkSight missed this spot."
@@ -339,9 +354,15 @@ def show_scan(gray, result, scanner, sample, picture_id):
         detail = f"All of them look more {'malignant' if bad else 'benign'}."
     else:
         detail = f"{bad} look{'s' if bad == 1 else ''} more malignant, {len(result.spots) - bad} more benign."
-    clear = scanner.details["exam_uk"]["healthy_clear"]
-    odds = "" if not result.spots or clear is None else (
-        f'<div class="ps-odds">In testing, it also marked spots on <b>{1 - clear:.0%}</b> of healthy UK mammograms.</div>')
+    grids = [scanner.details[exam]["grid"] for exam in ("exam_us", "exam_uk")]      # rows: healthy, benign, malignant
+    if result.spots:
+        healthy = [sum(g[0]) for g in grids]
+        wrong = sum(n - g[0][0] for n, g in zip(healthy, grids)) / max(sum(healthy), 1)
+        odds = f"In testing, it also marked spots on <b>{wrong:.0%}</b> of healthy mammograms."
+    else:
+        wrong = sum(g[2][0] for g in grids) / max(sum(sum(g[2]) for g in grids), 1)
+        odds = f"In testing, it also said this about <b>{wrong:.0%}</b> of the mammograms that did have cancer."
+    odds = f'<div class="ps-odds">{odds}</div>'
     st.html(f'<h2 class="ps-verdict" tabindex="-1" style="color:{AMBER if bad else BLUE}">{result.headline}</h2>'
             f'<div class="ps-score">{detail}</div>{odds}')
     go_to_answer()
@@ -531,6 +552,7 @@ def reliability_tab(model, scanner):
 def one_example(_model, version):
     """A real test picture at each step, from the mammogram to the AI's answer."""
     choices = [s for s in _model.samples if s["kind"] == "whole" and "box" in s]
+    choices.sort(key=lambda s: s["truth"] != "malignant")        # a cancer shows the steps best, so try those first
     best = None
     for sample in choices:
         gray = pictures.read_upload(sample["data"])
@@ -538,8 +560,9 @@ def one_example(_model, version):
         box = pictures.box_around((left + right) / 2, (top + bottom) / 2, 1.2 * max(right - left, bottom - top), gray.shape[1], gray.shape[0])
         area = pictures.cut_out(gray, box)
         result = _model.check(area)
-        if (sample["truth"] == "malignant") == result.flagged and (best is None or result.score > best[-1].score):
+        if (sample["truth"] == "malignant") == result.flagged:
             best = gray, box, area, result
+            break
     if best is None:
         return None
     gray, box, area, result = best
@@ -584,6 +607,8 @@ the UK. It has not been tested on Kenyan patients.
 
 def about_tab(model):
     d = model.details
+    network = (f"The AI is a team of {d['team']} CNNs ({d['base_model']}) whose scores are averaged. Each one" if "team" in d
+               else f"The AI is a CNN called {d['base_model']}, which")
     steps = one_example(model, d.get("created", ""))
     if steps:
         st.subheader("One real example, step by step", anchor=False)
@@ -604,6 +629,9 @@ the malignant ones it learned from.
 It does not search a mammogram for cancer, and it cannot say that a breast is healthy. Someone has to notice
 the spot first.
 
+**It was never shown healthy tissue.** If you mark an ordinary part of the breast, it usually says "likely
+malignant". Only mark a spot that already looks suspicious.
+
 #### Why it is so careful
 
 The line for "malignant" is set low on purpose. Missing a cancer is worse than a false alarm.
@@ -612,8 +640,7 @@ The line for "malignant" is set low on purpose. Missing a cancer is worse than a
 #### What it learned from
 
 {d['training_images']} lesion pictures from CBIS-DDSM, a public research dataset collected in the United States.
-It has not been tested on Kenyan patients. The AI is a CNN called {d['base_model']}, which looks for edges,
-textures and shapes.
+It has not been tested on Kenyan patients. {network} looks for edges, textures and shapes.
 
 #### {"What it refuses" if model.door else "What it cannot notice"}
 
@@ -641,10 +668,16 @@ if model_file is None:
     st.stop()
 
 ai = load_model(str(model_file), model_file.stat().st_mtime)
-scanner_file = find_scanner_file(HERE)
+# START_VERSION_3.bat keeps the scanner in a folder of its own, so it can be tried on one computer without going online.
+scanner_file = find_scanner_file(Path(os.environ.get("PINKSIGHT_SCANNER_FOLDER", HERE)))
 scanner = None
 if scanner_file:
-    scanner = load_scanner(str(scanner_file), scanner_file.stat().st_mtime, ai, ai.details.get("version", 1))
+    # The scanner's lines were set together with one exact version of the spot checker, so it keeps using that one.
+    judge, judge_version = ai, scanner_judge(str(scanner_file), scanner_file.stat().st_mtime)
+    judge_file = find_model_file(version=judge_version)
+    if judge_file and judge_version != ai.details.get("version", 1):
+        judge = load_model(str(judge_file), judge_file.stat().st_mtime)
+    scanner = load_scanner(str(scanner_file), scanner_file.stat().st_mtime, judge, judge.details.get("version", 1))
 if ai.details.get("practice_model") or (scanner and scanner.details.get("practice_model")):
     st.error("Practice model: it learned from computer-made shapes, so its results mean nothing.")
 

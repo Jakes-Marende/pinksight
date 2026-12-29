@@ -7,6 +7,7 @@ set "PYTHONNOUSERSITE=1"
 set "PYTHONUTF8=1"
 set "PYTHONHOME="
 set "PYTHONPATH="
+set "PIP_CACHE_DIR=%~dp0windows_tools\downloads"
 
 if exist "%PY%" goto parts
 echo.
@@ -32,6 +33,7 @@ if errorlevel 1 "%PY%" -m ensurepip >nul
 "%PY%" -m pip install --disable-pip-version-check --no-warn-script-location --retries 10 -r requirements.txt msvc-runtime
 if errorlevel 1 goto failed
 copy /y requirements.txt "windows_tools\ready.txt" >nul
+if exist "windows_tools\downloads" rmdir /s /q "windows_tools\downloads"
 
 :start
 echo.
