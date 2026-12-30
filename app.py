@@ -20,6 +20,10 @@ from report import NOTICE, make_report, make_scan_report, track_record
 from scan_tools import Scanner, find_scanner_file
 
 FILM_WIDTH = 900           # pixels in the big mammogram picture. The page shrinks it to fit the screen.
+MARK_SPOT, SCAN_ALL = "Check one spot I choose", "Scan the whole breast (experimental)"
+# How this scanner did on a third exam, made after it was trained: Chinese hospital mammograms (CMMD), 30 December 2026.
+# Side views only. "missed" means that it marked nothing at all on a mammogram with a cancer.
+EXAM_CHINA = {"cancers": 222, "missed": 0.212, "healthy": 203, "healthy_clear": 0.655}
 AMBER, BLUE, WHITE = "#F2A73B", "#6FD0DA", (247, 238, 242)      # amber: likely malignant, blue: likely benign
 
 st.set_page_config(page_title="PinkSight", page_icon=str(HERE / "static" / "icon.png"), layout="wide")
@@ -106,13 +110,16 @@ def address_name(name):
 
 def show_steps(now, scanner):
     """The three steps, with the current one filled in."""
-    names = ["Choose", "Scan" if scanner else "Mark", "Read"]
+    names = ["Choose", "Check" if scanner else "Mark", "Read"]
     st.html('<ol class="ps-steps">' + "".join(
         f'<li{" class=now aria-current=step" if k == now else ""}>{name}</li>' for k, name in enumerate(names, 1)) + "</ol>")
 
 
 def choose_picture(model, scanner):
     show_steps(1, scanner)
+    if scanner:
+        st.html('<div class="ps-note">With a whole mammogram, you can mark one spot yourself, or let PinkSight look for spots '
+                '(experimental).</div>')
     mine, tests = st.columns([5, 7], gap="large")
     with mine:
         st.subheader("Your own picture", anchor=False)
@@ -362,7 +369,9 @@ def show_scan(gray, result, scanner, sample, picture_id):
     else:
         wrong = sum(g[2][0] for g in grids) / max(sum(sum(g[2]) for g in grids), 1)
         odds = f"In testing, it also said this about <b>{wrong:.0%}</b> of the mammograms that did have cancer."
-    odds = f'<div class="ps-odds">{odds}</div>'
+        odds += (f" On a newer test with Chinese mammograms, it was <b>{EXAM_CHINA['missed']:.0%}</b>. "
+                 "So never read this as an all-clear.")
+    odds = f'<div class="ps-odds">{odds}</div><div class="ps-unsure">Experimental feature. Check every part of the mammogram yourself.</div>'
     st.html(f'<h2 class="ps-verdict" tabindex="-1" style="color:{AMBER if bad else BLUE}">{result.headline}</h2>'
             f'<div class="ps-score">{detail}</div>{odds}')
     go_to_answer()
@@ -398,7 +407,8 @@ def scan_whole(scanner, gray, sample, picture_id, film, panel):
         elif refused:
             st.error(NOT_A_MAMMOGRAM.format(what="a whole mammogram")
                      + "If it is a close-up of one spot, choose \"Only a close-up of the spot\".")
-        elif st.button("Scan this mammogram", type="primary", width="stretch"):
+        elif st.button("Scan this mammogram", type="primary", width="stretch",
+                       help="Experimental. It misses some cancers and marks some healthy tissue."):
             with st.spinner("Scanning the whole breast..."):
                 st.session_state.scanned = (picture_id, scanner.scan(gray))
                 st.session_state.new_answer = True
@@ -442,9 +452,9 @@ def check_tab(model, scanner):
     with panel:
         whole = shows_whole_breast(gray, sample, picture_id)
         if whole and scanner:
-            way = st.radio("How should PinkSight check it?", ["Scan the whole mammogram", "Check one spot I choose"],
-                           horizontal=True, key=f"way-{picture_id}")
-            if way == "Scan the whole mammogram":
+            way = st.radio("How should PinkSight check it?", [MARK_SPOT, SCAN_ALL], horizontal=True,
+                           key=f"way-{picture_id}")
+            if way == SCAN_ALL:
                 scan_whole(scanner, gray, sample, picture_id, film, panel)
                 with steps:
                     show_steps(3 if (st.session_state.get("scanned") or [None])[0] == picture_id else 2, scanner)
@@ -505,14 +515,24 @@ def hundred(good, colour, words):
             f'<div class="ps-hundred" style="--dot:{colour}" role="img" aria-label="{good} of 100 dots are filled">{dots}</div>')
 
 
+def scan_reliability(d):
+    st.subheader("Scanning the whole breast (experimental)", anchor=False)
+    st.markdown("This feature is newer and less certain. It misses some cancers and marks some healthy tissue, so use it only as an extra look.")
+    scan_exam("Exam 1: US", f"{d['exam_us']['mammograms']} scanned films from women PinkSight had never seen.", d["exam_us"])
+    scan_exam("Exam 2: UK", f"{d['exam_uk']['mammograms']} scanned films from another country and other machines.", d["exam_uk"])
+    c = EXAM_CHINA
+    st.markdown("#### Exam 3: China")
+    st.caption(f"{c['cancers']} mammograms with a cancer and {c['healthy']} healthy ones, side views only. "
+               "They come from modern digital machines, which this scanner never learned from.")
+    one, two = st.columns(2)
+    one.metric("Mammograms with a cancer where it marked nothing", percent(c["missed"]), border=True)
+    two.metric("Healthy mammograms left clear", percent(c["healthy_clear"]), border=True)
+    st.caption("The US and UK pictures were also used to test other versions of the scanner, so those results may look a little too good.")
+
+
 def reliability_tab(model, scanner):
     if scanner:
-        d = scanner.details
-        st.subheader("Scanning whole mammograms", anchor=False)
-        scan_exam("Exam 1: US", f"{d['exam_us']['mammograms']} mammograms from women PinkSight had never seen.", d["exam_us"])
-        scan_exam("Exam 2: UK", f"{d['exam_uk']['mammograms']} mammograms from another country and other machines. "
-                                "This is the harder and fairer test.", d["exam_uk"])
-        st.subheader("Judging one marked spot", anchor=False)
+        st.subheader("Checking one marked spot", anchor=False)
     r = model.details["test_results"]
     cancers = r["true_positives"] + r["false_negatives"]
     benign = r["true_negatives"] + r["false_positives"]
@@ -546,6 +566,8 @@ def reliability_tab(model, scanner):
 """)
     right.caption(f"Always answering \"benign\" would be right {r['always_benign_accuracy']:.0%} of the time and miss every cancer. "
                   "That is why recall matters more than accuracy.")
+    if scanner:
+        scan_reliability(scanner.details)
 
 
 @st.cache_data(show_spinner=False)
@@ -581,12 +603,13 @@ def one_example(_model, version):
 
 def about_scanner(scanner):
     d = scanner.details
+    st.subheader("The experimental scan", anchor=False)
     st.markdown(f"""
 **What it does.** PinkSight looks across a whole mammogram and marks the places that do not look like normal
 tissue. For each one it says whether it looks more benign or more malignant.
 
 **What it does not do.** It does not replace a radiologist. "No suspicious spot found" does not mean the
-breast is healthy, because PinkSight misses some lesions.
+breast is healthy, because the scan misses some lesions.
 
 **How it works**
 
@@ -597,15 +620,14 @@ breast is healthy, because PinkSight misses some lesions.
 4. A second AI, the **judge**, takes a closer look at each mark.
 
 **What it learned from.** {d['training_mammograms']} mammograms with {d['training_lesions']} lesions from CBIS-DDSM,
-a public research dataset collected in the United States. It was then tested on mammograms from the US and
-the UK. It has not been tested on Kenyan patients.
-
-**Who made it.** Kerama Sylvia and Harlet Ongaya, School of Informatics and Innovative Systems, JOOUST.
+a public research dataset collected in the United States. It was then tested on mammograms from the US, the UK
+and China. It has not been tested on Kenyan patients.
 """)
-    st.caption("Data: CBIS-DDSM (Lee et al., 2017), Mini-DDSM (Lekamlage et al., 2020) and Mini-MIAS (Suckling et al., 1994).")
+    st.caption("Data: CBIS-DDSM (Lee et al., 2017), Mini-DDSM (Lekamlage et al., 2020), Mini-MIAS (Suckling et al., 1994), "
+               "CMMD (Cui et al., 2021) and its lesion outlines, TOMPEI-CMMD. The last two are from The Cancer Imaging Archive, CC BY 4.0.")
 
 
-def about_tab(model):
+def about_tab(model, scanner):
     d = model.details
     network = (f"The AI is a team of {d['team']} CNNs ({d['base_model']}) whose scores are averaged. Each one" if "team" in d
                else f"The AI is a CNN called {d['base_model']}, which")
@@ -618,7 +640,10 @@ def about_tab(model):
                     st.image(picture, width="stretch", alt=f"Step {number}: {title}")
                     st.markdown(f"**{number}. {title}**  \n{words}")
     what, who = st.columns(2, gap="large")
-    what.markdown("""
+    alone = ("This check does not search a mammogram for cancer, and it cannot say that a breast is healthy. The experimental scan, "
+             "described below, does search, but it misses some cancers." if scanner else
+             "It does not search a mammogram for cancer, and it cannot say that a breast is healthy. Someone has to notice the spot first.")
+    what.markdown(f"""
 #### What it does
 
 You point at a suspicious spot on a mammogram. PinkSight says whether that spot looks more like the benign or
@@ -626,8 +651,7 @@ the malignant ones it learned from.
 
 #### What it does not do
 
-It does not search a mammogram for cancer, and it cannot say that a breast is healthy. Someone has to notice
-the spot first.
+{alone}
 
 **It was never shown healthy tissue.** If you mark an ordinary part of the breast, it usually says "likely
 malignant". Only mark a spot that already looks suspicious.
@@ -687,7 +711,6 @@ with check:
 with reliability:
     reliability_tab(ai, scanner)
 with about:
+    about_tab(ai, scanner)
     if scanner:
         about_scanner(scanner)
-    else:
-        about_tab(ai)

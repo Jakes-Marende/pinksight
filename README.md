@@ -25,7 +25,7 @@ A student prototype that gives a second opinion on suspicious spots in mammogram
 | `pinksight_part_1_of_10.zip` to `pinksight_part_10_of_10.zip` | The ten AIs that make up version 2.1. **All ten must be here.** |
 | `pinksight_model_v2.zip` and `pinksight_model.zip` | Versions 2 and 1, kept so that you can go back. |
 | `windows_engine/` | The same AIs in the form that Windows needs. |
-| `pinksight_scanner.zip` | The trained scanner, from the version 3 notebook. Without it, the app only checks spots you mark yourself. |
+| `pinksight_scanner.zip` | The trained scanner, version 3 (run 2). It adds the experimental whole-breast scan. Remove this file and the app only checks spots you mark yourself. |
 
 ## Part 1. The trained AI
 
@@ -73,8 +73,9 @@ python -m pytest
 ## Limits to be honest about
 
 - It misses some lesions and marks some healthy tissue. "No suspicious spot found" does not mean the breast is healthy.
-- Without the scanner file, it only judges a spot that a person has already noticed.
-- It learned from film scans collected in the United States. It has not been tested on modern digital scans or on Kenyan patients.
+- The main check only judges a spot that a person has already noticed. On ordinary healthy tissue it usually says "likely malignant".
+- The whole-breast scan is experimental. On 222 digital mammograms with a cancer from China, it marked nothing on 21% of them. It left 66% of 203 healthy ones clear.
+- It learned from film scans collected in the United States. It has not been tested on Kenyan patients.
 
 ## Data
 
@@ -83,3 +84,5 @@ Lee, R. S., Gimenez, F., Hoogi, A., Miyake, K. K., Gorovoy, M., & Rubin, D. L. (
 Lekamlage, C. D., Afzal, F., Westerberg, E., & Cheddad, A. (2020). *Mini-DDSM: Mammography-based automatic age estimation*. https://arxiv.org/abs/2010.00494
 
 Suckling, J., et al. (1994). The Mammographic Image Analysis Society digital mammogram database. (Mini-MIAS)
+
+Cui, C., et al. (2021). *The Chinese Mammography Database (CMMD)*. The Cancer Imaging Archive. https://doi.org/10.7937/tcia.eqde-4b16. Used only for testing the scan, with the lesion outlines from TOMPEI-CMMD (The Cancer Imaging Archive). Both are CC BY 4.0.

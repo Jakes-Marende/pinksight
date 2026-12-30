@@ -239,8 +239,9 @@ def test_nothing_outside_the_breast_is_marked():
 @needs_model
 @needs_scanner
 def test_scans_its_own_pictures_and_refuses_a_drawing():
-    judge = PinkSightModel(find_model_file())
+    judge = PinkSightModel(find_model_file(version=2))
     scanner = scan.Scanner(scan.find_scanner_file(HERE), judge, Engine)
+    assert scanner.rule is scanner.details["rule"]          # the scanner has the exact judge its lines were set with
     drawing = np.full((1300, 1100), 240, np.uint8)
     for line in range(20, 1100, 60):
         drawing[line:line + 8], drawing[:, line:line + 8] = 20, 20
@@ -251,3 +252,19 @@ def test_scans_its_own_pictures_and_refuses_a_drawing():
     assert result.seconds < 10 and len(result.spots) <= scan.MAX_SPOTS
     page = make_scan_report(result, np.zeros((600, 400, 3), np.uint8), "detail", scanner.details)
     assert page.startswith(b"%PDF")
+
+
+@needs_model
+@needs_scanner
+def test_marking_a_spot_is_the_main_way_and_the_scan_is_called_experimental():
+    from streamlit.testing.v1 import AppTest
+    page = AppTest.from_file(str(HERE / "app.py"), default_timeout=120)
+    page.query_params["example"] = "us-mammogram-2"
+    page.run()
+    assert not page.exception
+    way = page.radio[0]
+    assert way.value == way.options[0] == "Check one spot I choose" and "experimental" in way.options[1]
+    way.set_value(way.options[1]).run()
+    next(b for b in page.button if b.label == "Scan this mammogram").click().run()
+    assert not page.exception
+    assert any("Experimental feature" in block.proto.body for block in page.get("html"))

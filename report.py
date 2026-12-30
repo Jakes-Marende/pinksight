@@ -132,7 +132,7 @@ def make_report(result, area_picture, heat_picture, details, now=None, opinion=N
 
 def make_scan_report(result, marked_picture, detail, details, now=None, opinion=None, notes=""):
     """One page about a whole-mammogram scan."""
-    pdf = Page("Report on a whole mammogram", details, now or datetime.now())
+    pdf = Page("Experimental scan of a whole mammogram", details, now or datetime.now())
     pdf.text_block(result.headline, 22, "B", AMBER if any(s.flagged for s in result.spots) else BLUE, 10)
     pdf.text_block(detail, 12)
     pdf.ln(3)
@@ -149,6 +149,7 @@ def make_scan_report(result, marked_picture, detail, details, now=None, opinion=
     share = lambda v: "an untested share" if v is None else f"{v * 100:.0f}%"
     pdf.text_block("How reliable is it?", 14, "B", height=8)
     pdf.text_block(f"On {exam['mammograms']} UK mammograms it had never seen, PinkSight found {share(exam['malignant_found'])} of the "
-                   f"malignant lesions and left {share(exam['healthy_clear'])} of the healthy mammograms clear.")
+                   f"malignant lesions and left {share(exam['healthy_clear'])} of the healthy mammograms clear. "
+                   "This scan is experimental. \"No suspicious spot found\" does not mean that the breast is healthy.")
     pdf.notice(opinion, notes)
     return bytes(pdf.output())
